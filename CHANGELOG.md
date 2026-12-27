@@ -3,6 +3,23 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.1
+
+### Smooth Lixus for Windows 11 x64
+
+- Auto-hide now reveals the bar immediately at the screen edge. Moving away starts a five-second countdown. Returning cancels it.
+- Monitor local Codex and Antigravity sessions, Antigravity quota groups and GPU usage. Claude Code status hooks are optional.
+- Use Liquid Glass, the dedicated notification island and optional Windows banner suppression.
+
+### Installation
+
+- Download **Smooth-Lixus-0.6.1-win-x64.zip**, extract it and run **Start Lixus.cmd** for the Vietnamese preset. The launcher closes the standard per-user Smooth installation. Existing Lixus profiles are preserved.
+- For a single executable, download **smooth.exe**. Quit upstream Smooth before launching. Run `smooth.exe --install` to install for the current user.
+- Enable **Always** under auto-hide to use the five-second delay. Hardware readings depend on driver support.
+- The executable has no Authenticode signature. Verify the download with SHA256SUMS.txt.
+
+[Hướng dẫn tiếng Việt](https://github.com/LixusThinh/smooth/blob/v0.6.1/LIXUS.md)
+
 ## 0.6.0
 
 ### New

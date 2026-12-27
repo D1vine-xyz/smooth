@@ -99,7 +99,7 @@ fn main() {
         }
         "--claude-event" => sessions::claude_event(),
         "--claude-statusline" => install::claude_line(),
-        "--version" => println!("{} Lixus {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
+        "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
         "--help" | "-h" | "/?" => println!("{HELP}"),
         other => {
             eprintln!("unknown option: {other}\n{HELP}");

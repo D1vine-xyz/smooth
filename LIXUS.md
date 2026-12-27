@@ -22,6 +22,6 @@ Bản tùy chỉnh cho Windows 11 x64, dựa trên Smooth 0.6.0. Chỉ chạy m�
 
 GPL-3.0-only for the application. See LICENSE and the bundled component licenses. Build with Rust on Windows using `cargo build --profile fast --locked`. Copy target/fast/smooth.exe as Smooth-Lixus.exe beside both launchers. Run `cargo test --workspace --profile fast --locked`. Preview the panel with demo data using `Smooth-Lixus.exe --render sessions preview.png vi`.
 
-Source: https://github.com/LixusThinh/smooth/tree/lixus/windows
+Source: https://github.com/LixusThinh/smooth/tree/main
 
 Based on fursonek/smooth f8599a8. Includes adapted work by MMETehrani (notifications, PR 652 and smooth-pro 3c70861), Querido-Fue (notification targets, 0b78650), X1nDi (GPU, PR 286), Marwanelh (Antigravity usage, PR 403), and 123gg456atonix (Liquid Glass renderer from PR 751). The optional Claude event adapter is an independent status-only implementation inspired by aquirozdev/smooth. Vietnamese and iCal support originate upstream.

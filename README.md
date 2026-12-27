@@ -1,6 +1,6 @@
 # Smooth Lixus · Windows 11
 
-[Hướng dẫn tiếng Việt và nguồn đóng góp](LIXUS.md) · [Source branch](https://github.com/LixusThinh/smooth/tree/lixus/windows)
+[Download Smooth Lixus](https://github.com/LixusThinh/smooth/releases/latest) · [Hướng dẫn tiếng Việt và nguồn đóng góp](LIXUS.md) · [Source branch](https://github.com/LixusThinh/smooth/tree/main)
 
 This fork adds a local AI session panel, GPU monitoring, a notification island, optional Windows banner suppression, Antigravity quota groups and Liquid Glass. Build with `cargo build --profile fast --locked`. Run `target\fast\smooth.exe --lixus` once to initialize the Vietnamese preset, then launch after quitting upstream Smooth. The links below refer to the original project and its binaries.
 
