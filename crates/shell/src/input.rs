@@ -108,6 +108,9 @@ impl App {
         if matches!(self.grab, Grab::Window) {
             return self.haul();
         }
+        if self.hide_deadline.is_some() && self.revealed == Some(self.screens[n].m.id) && self.near(&self.screens[n]) {
+            self.hide_deadline = None;
+        }
         self.at_the_edge(n);
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         match &self.grab {
@@ -1236,6 +1239,9 @@ impl App {
         match at {
             Some((sx, sy)) => {
                 self.last = (sx, sy);
+                if self.hide_deadline.is_some() && self.revealed == Some(self.screens[n].m.id) && self.near(&self.screens[n]) {
+                    self.hide_deadline = None;
+                }
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
                 let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));

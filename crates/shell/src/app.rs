@@ -202,6 +202,7 @@ pub struct App {
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
+    pub(crate) hide_deadline: Option<Instant>,
     pub game: bool,
     visible: bool,
     /// The player whose sound moves the bars.
@@ -311,6 +312,7 @@ impl App {
             covered: vec![],
             reached: vec![],
             revealed: None,
+            hide_deadline: None,
             game: false,
             visible: true,
             listening: None,
@@ -622,6 +624,7 @@ impl App {
             }
             Tick::Reveal => {
                 if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
+                    self.hide_deadline = None;
                     self.revealed = Some(s.m.id);
                     self.look_around();
                 }
@@ -1528,10 +1531,21 @@ impl App {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
             let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
             let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None) || self.in_tray_menu();
-            if !near && !busy {
-                self.revealed = None;
+            if near || busy {
+                self.hide_deadline = None;
+                self.after(Tick::Look, 100);
+            } else if self.st.cfg.bar.hide == Hide::Always && !covered.contains(&m) && !self.game {
+                let now = Instant::now();
+                let until = *self.hide_deadline.get_or_insert(now + Duration::from_secs(5));
+                if now < until {
+                    self.at(Tick::Look, until.min(now + Duration::from_millis(100)));
+                } else {
+                    self.hide_deadline = None;
+                    self.revealed = None;
+                }
             } else {
-                self.after(Tick::Look, 400);
+                self.hide_deadline = None;
+                self.revealed = None;
             }
         }
         self.covered = covered;
@@ -1552,7 +1566,7 @@ impl App {
             // It does not leave from under the pointer, except for something that is full screen.
             if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
                 self.revealed = Some(id);
-                self.after(Tick::Look, 400);
+                self.after(Tick::Look, 100);
             }
             let s = &self.screens[n];
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
@@ -1609,7 +1623,7 @@ impl App {
     pub fn at_edge(&self, s: &Overlay) -> bool {
         self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0))
     }
-    fn near(&self, s: &Overlay) -> bool {
+    pub(crate) fn near(&self, s: &Overlay) -> bool {
         self.depth(s).is_some_and(|d| (d as f32) < 80.0 * s.scale)
     }
 
