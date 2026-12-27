@@ -191,6 +191,7 @@ pub enum Act {
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
+    NoteSelect(Option<u32>),
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),
@@ -385,13 +386,16 @@ pub struct State {
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
+    pub gpu: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
     pub top: Vec<os::stats::Process>,
 
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
+    pub selected_note: Option<u32>,
     pub toast: Option<Toast>,
     /// The threads of T3 Code, once they are known.
+    pub sessions: Option<Vec<Agent>>,
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
@@ -453,6 +457,7 @@ impl State {
             names: Default::default(),
             active: 0,
             attention: Default::default(),
+            sessions: None,
             agents: None,
             tasks: vec![],
             order: vec![],
@@ -474,10 +479,12 @@ impl State {
             in_use: Default::default(),
             stats: Default::default(),
             cpu: Default::default(),
+            gpu: Default::default(),
             traffic: Default::default(),
             top: vec![],
             notes: vec![],
             notes_denied: false,
+            selected_note: None,
             toast: None,
             code: None,
             shot: None,
@@ -554,8 +561,28 @@ impl State {
     pub fn sender(&self, n: &os::notify::Note) -> String {
         let (id, name) = (&n.aumid, &n.app);
         let under = |a: &str| id.strip_prefix(a).is_some_and(|r| r.starts_with('.'));
-        let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
-        app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
+        let app = self.apps.iter().find(|a| a.id.eq_ignore_ascii_case(id)).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
+        app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name.eq_ignore_ascii_case(name))).map_or(id, |a| &a.id).clone()
+    }
+    pub fn notification_window(&self, note: &os::notify::Note, sender: &str) -> Option<(isize, u32)> {
+        if sender.is_empty() {
+            return None;
+        }
+        let matches = |w: &&os::wins::Win| {
+            self.owner.get(&w.hwnd).is_some_and(|id| id.eq_ignore_ascii_case(sender))
+                || !w.aumid.is_empty() && (w.aumid.eq_ignore_ascii_case(&note.aumid) || w.aumid.eq_ignore_ascii_case(sender))
+                || w.exe.eq_ignore_ascii_case(sender)
+        };
+        let wins: Vec<_> = self.wins.iter().filter(matches).collect();
+        let title = note.title.trim().to_lowercase();
+        if !title.is_empty() {
+            let mut titled = wins.iter().filter(|w| w.title.to_lowercase().contains(&title));
+            if let Some(w) = titled.next().filter(|_| titled.next().is_none()) {
+                return Some((w.hwnd, w.pid));
+            }
+        }
+        let h = smooth_core::tasks::to_show(&wins.iter().map(|w| w.hwnd).collect::<Vec<_>>(), self.active)?;
+        wins.iter().find(|w| w.hwnd == h).map(|w| (h, w.pid))
     }
     pub fn app_name(&self, id: &str) -> String {
         if let Some(a) = self.app(id) {
@@ -591,9 +618,13 @@ impl State {
             own
         }
     }
+    /// True when the dedicated Notifications island is on the bar and showing a live toast banner.
+    pub fn toast_in_notifs(&self) -> bool {
+        self.cfg.bar.order.contains(&Island::Notifications) && self.toast.as_ref().is_some_and(|t| t.until > Instant::now())
+    }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
+        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && !self.cfg.bar.order.contains(&Island::Notifications));
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
@@ -664,6 +695,22 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn notification_prefers_the_matching_sender_and_window() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let id = smooth_core::toast::CODEX_APP;
+        let mut n = os::notify::Note { id: 1, app: "Codex".into(), aumid: id.into(), title: "Build".into(), body: String::new(), at: 1, link: None, face: None, picture: None, actions: vec![] };
+        for (hwnd, app, title) in [(10, "Other", "Build"), (11, id, "Codex"), (12, id, "Build - Codex")] {
+            st.wins.push(os::wins::Win { hwnd, title: title.into(), aumid: app.into(), exe: String::new(), pid: hwnd as u32 + 50, minimized: true, monitor: 1 });
+        }
+        st.active = 11;
+        assert_eq!(st.notification_window(&n, &st.sender(&n)), Some((12, 62)));
+        n.title.clear();
+        assert_eq!(st.notification_window(&n, id), Some((11, 61)));
+        st.wins.clear();
+        assert_eq!(st.notification_window(&n, id), None);
+    }
+
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

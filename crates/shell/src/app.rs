@@ -71,6 +71,7 @@ pub enum Tick {
     Github,
     Limits,
     Agents,
+    Sessions,
     /// Is there a new version?
     Update,
     /// What an update has left behind can go.
@@ -351,7 +352,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Sessions, Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -492,7 +493,7 @@ impl App {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
-        let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
+        let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network);
         let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
@@ -566,6 +567,8 @@ impl App {
                 let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
                 let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
                 let ask = StatsAsk {
+                    gpu: widget == Some(Island::Gpu) || bar && self.st.cfg.bar.order.contains(&Island::Gpu),
+                    details: widget == Some(Island::Gpu),
                     disks: widget == Some(Island::Disk) || disk_bar,
                     disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
                     top: match widget {
@@ -673,8 +676,16 @@ impl App {
                 }
             }
             Tick::Limits => {
-                jobs::limits(&self.link, &self.st.cfg.ai);
+                jobs::limits(&self.link, &self.st.cfg.ai, false);
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
+            }
+            Tick::Sessions => {
+                if self.st.cfg.alerts.session_popups || self.st.cfg.bar.order.contains(&Island::Sessions) {
+                    jobs::sessions(&self.link);
+                    self.after(Tick::Sessions, 2500);
+                } else {
+                    self.st.sessions = None;
+                }
             }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
                 let now = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::stamp(&r));
@@ -773,7 +784,7 @@ impl App {
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
-                for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
+                for t in [Tick::Sessions, Tick::Weather, Tick::Calendars, Tick::Github] {
                     self.later(t, 8000);
                 }
                 let _ = self.to.net.send(net::Cmd::Refresh);
@@ -979,6 +990,9 @@ impl App {
                 st.in_use = v;
                 self.dirty |= topic::PRIVACY;
             }
+            Msg::NoteOpened(0, true) => {}
+            Msg::NoteOpened(id, true) => self.dismiss(id),
+            Msg::NoteOpened(_, false) => self.say(tr("Notifications"), tr("That did not work")),
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
@@ -1003,6 +1017,14 @@ impl App {
             }
             Msg::Stats(s, top) => {
                 st.cpu.push_back(s.cpu);
+                if let Some((_, load)) = s.gpu.first() {
+                    st.gpu.push_back(*load);
+                    if st.gpu.len() > 60 {
+                        st.gpu.pop_front();
+                    }
+                } else {
+                    st.gpu.clear();
+                }
                 st.traffic.push_back((s.down as f32, s.up as f32));
                 while st.cpu.len() > 60 {
                     st.cpu.pop_front();
@@ -1142,6 +1164,26 @@ impl App {
                 self.st.update.stage = Stage::Failed(e);
                 self.dirty |= topic::UPDATE;
             }
+            Msg::Sessions(now) => {
+                if !st.cfg.alerts.session_popups && !st.cfg.bar.order.contains(&Island::Sessions) {
+                    return;
+                }
+                if st.sessions.as_ref() == Some(&now) {
+                    return;
+                }
+                let prev = st.sessions.replace(now);
+                self.dirty |= topic::PILL;
+                if let (Some(prev), Some(now)) = (prev, &self.st.sessions) {
+                    if self.st.cfg.alerts.session_popups && !self.quiet() {
+                        if let Some(a) = smooth_core::agents::news(&prev, now).first().copied().cloned() {
+                            self.say(&a.title, &format!("{} · {}", crate::views::bar::doing(a.phase), a.project));
+                            if let Some(t) = &mut self.st.toast {
+                                t.to = To::Thread(a.id);
+                            }
+                        }
+                    }
+                }
+            }
             Msg::Agents(now) => {
                 if now != st.agents {
                     self.agents(now);
@@ -1211,7 +1253,7 @@ impl App {
         let use_wall = self.wallpaper_glass();
         for s in &mut self.screens {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
-            let _ = s.restyle(&self.st, self.motion, solid, wall);
+            let _ = s.restyle(&self.st, self.motion, solid, wall, None);
         }
         self.dirty = topic::ALL;
     }
@@ -1318,7 +1360,8 @@ impl App {
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
-        keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
+        keys::NOTES.store(on && self.st.cfg.reads_notifications(), Relaxed);
+        wins::HIDE_TOASTS.store(on && self.st.cfg.alerts.hide_banners && self.st.cfg.alerts.in_pill && !self.st.notes_denied, Relaxed);
         if win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
@@ -1725,12 +1768,12 @@ impl App {
             }
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
-            What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
+            What::Widget(Island::Ai) => jobs::limits(&self.link, &self.st.cfg.ai, true),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
                 self.screen_time();
             }
-            What::Widget(Island::Memory | Island::Cpu | Island::Disk | Island::Network) => {
+            What::Widget(Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network) => {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
             }
@@ -1820,9 +1863,15 @@ impl App {
             return;
         }
         match e {
-            notify::Event::Denied => self.st.notes_denied = true,
+            notify::Event::Denied => {
+                self.st.notes_denied = true;
+                self.take_keys();
+            }
             notify::Event::All(v, new) => {
-                self.st.notes_denied = false;
+                if self.st.notes_denied {
+                    self.st.notes_denied = false;
+                    self.take_keys();
+                }
                 self.st.notes = v;
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
@@ -1869,7 +1918,8 @@ impl App {
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
-        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
+        let n =
+            notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None, picture: None, actions: vec![] };
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
@@ -1955,7 +2005,7 @@ impl App {
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None });
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None, picture: None, actions: vec![] });
                 }
             }
         }
@@ -2136,6 +2186,9 @@ impl App {
             let g = &c.general;
             (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
         };
+        if was.alerts != now.alerts {
+            self.take_keys();
+        }
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();
@@ -2156,6 +2209,9 @@ impl App {
             self.to.notes = now.reads_notifications().then(|| notify::start(self.link.post(Msg::Notes)));
             self.st.notes.clear();
             self.st.notes_denied = false;
+        }
+        if was.alerts.session_popups != now.alerts.session_popups || was.bar.order != now.bar.order {
+            self.after(Tick::Sessions, 0);
         }
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);
@@ -2254,6 +2310,7 @@ pub fn start(run: Run) -> Result<()> {
     // For dragging things onto the bar.
     unsafe { windows::Win32::System::Ole::OleInitialize(None)? };
     App::new(run)?.main_loop();
+    smooth_compose::liquid_gpu::LiquidGpu::release_shared();
     Ok(())
 }
 

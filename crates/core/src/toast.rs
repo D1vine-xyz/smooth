@@ -40,11 +40,112 @@ fn end_of_tag(s: &str) -> Option<usize> {
     })
 }
 
+pub const CODEX_APP: &str = "OpenAI.Codex_2p2nqsd0c76g0!App";
+
+/// Electron sends an opaque click tag, not a thread id. Resolve only exact, unique
+/// local titles, respecting renames in the append-only session index.
+pub fn codex_thread(index: &str, title: &str) -> Option<String> {
+    let normalize = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title = normalize(title);
+    if title.is_empty() {
+        return None;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut found = None;
+    for line in index.lines().rev() {
+        let Ok(entry) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let Some(id) = entry["id"].as_str() else { continue };
+        if id.len() != 36 || !id.bytes().enumerate().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { c == b'-' } else { c.is_ascii_hexdigit() }) {
+            continue;
+        }
+        if seen.insert(id.to_owned()) && entry["thread_name"].as_str().is_some_and(|s| normalize(s) == title) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(format!("codex://threads/{id}"));
+        }
+    }
+    found
+}
+
+#[test]
+fn thread_activation_rejects_duplicate_titles_and_non_ids() {
+    let id = "12345678-1234-1234-1234-123456789abc";
+    let index = format!(
+        r#"{{"id":"{id}","thread_name":"old"}}
+{{"id":"{id}","thread_name":"Build report"}}
+{{"id":"file:///x","thread_name":"unsafe"}}
+{{"partial":"#
+    );
+    assert_eq!(codex_thread(&index, "Build  report"), Some(format!("codex://threads/{id}")));
+    for title in ["", "old", "Build", "unsafe"] {
+        assert_eq!(codex_thread(&index, title), None);
+    }
+    assert!(codex_thread(&format!("{index}\n{}", index.replace("9abc", "9abd")), "Build report").is_none());
+}
+
 /// A picture shown beside the words, usually whoever wrote them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Face {
     pub path: String,
     pub round: bool,
+}
+
+/// An action button declared inside a Windows toast notification XML.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoteAction {
+    pub label: String,
+    pub link: Option<String>,
+    pub dismiss: bool,
+}
+
+/// First inline or hero image in the notification (other than `appLogoOverride`), if it is a local file.
+pub fn picture(xml: &str) -> Option<String> {
+    let mut rest = &xml[..xml.find("</visual").unwrap_or(xml.len())];
+    while let Some(i) = rest.find("<image") {
+        rest = &rest[i + 6..];
+        let end = end_of_tag(rest)?;
+        let tag = &rest[..end];
+        rest = &rest[end + 1..];
+        if attr(tag, "placement").is_some_and(|p| p.eq_ignore_ascii_case("appLogoOverride")) {
+            continue;
+        }
+        if let Some(path) = attr(tag, "src").and_then(|s| file(&s)) {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Action buttons declared in `<actions>` of a Windows toast notification XML.
+pub fn actions(xml: &str) -> Vec<NoteAction> {
+    let Some(start) = xml.find("<actions") else { return vec![] };
+    let mut rest = &xml[start..];
+    if let Some(end) = rest.find("</actions") {
+        rest = &rest[..end];
+    }
+    let mut out = vec![];
+    while let Some(i) = rest.find("<action") {
+        rest = &rest[i + 7..];
+        let Some(end) = end_of_tag(rest) else { break };
+        let tag = &rest[..end];
+        rest = &rest[end + 1..];
+        if !tag.starts_with(char::is_whitespace) {
+            continue;
+        }
+        let Some(label) = attr(tag, "content").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let act_type = attr(tag, "activationType").unwrap_or_default();
+        let args = attr(tag, "arguments").unwrap_or_default();
+        let dismiss = act_type.eq_ignore_ascii_case("system") && args.eq_ignore_ascii_case("dismiss");
+        let link = (act_type.eq_ignore_ascii_case("protocol") && is_link(&args)).then_some(args);
+        out.push(NoteAction { label, link, dismiss });
+        if out.len() >= 3 {
+            break;
+        }
+    }
+    out
 }
 
 /// The picture that stands in for the app's icon, if it is a file on this PC.

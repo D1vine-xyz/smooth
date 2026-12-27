@@ -13,6 +13,7 @@ mod overlay;
 mod pick;
 mod render;
 mod search;
+mod sessions;
 mod state;
 mod surface;
 mod take;
@@ -34,6 +35,7 @@ const HELP: &str = "smooth [option]
   --restore     bring the Windows taskbar back
   --install     copy to your programs, with a shortcut
   --uninstall   remove that copy
+  --lixus       prepare a Vietnamese profile in SmoothLixus without starting the shell
   --version";
 
 /// How long to wait for Explorer where there is nothing else to do.
@@ -75,8 +77,29 @@ fn main() {
         }
         "--install" => end(install::install()),
         "--uninstall" => end(install::uninstall()),
+        "--lixus" => {
+            use smooth_core::config::{Config, Island, Material};
+            let dir = util::data_dir();
+            let path = dir.join("config.toml");
+            if path.exists() {
+                std::process::exit(3);
+            }
+            let mut cfg = Config::default();
+            cfg.general.updates = false;
+            cfg.general.language = "vi".into();
+            cfg.look.material = Material::Glass;
+            cfg.bar.order = vec![Island::Gpu, Island::Cpu, Island::Status, Island::Pill, Island::Apps, Island::Notifications, Island::Sessions, Island::Ai];
+            cfg.ai.antigravity = true;
+            cfg.alerts.hide_banners = true;
+            cfg.alerts.seconds = 10;
+            cfg.feeds.clipboard = false;
+            if std::fs::create_dir_all(&dir).and_then(|_| cfg.save(&path)).is_err() {
+                std::process::exit(1);
+            }
+        }
+        "--claude-event" => sessions::claude_event(),
         "--claude-statusline" => install::claude_line(),
-        "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
+        "--version" => println!("{} Lixus {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
         "--help" | "-h" | "/?" => println!("{HELP}"),
         other => {
             eprintln!("unknown option: {other}\n{HELP}");

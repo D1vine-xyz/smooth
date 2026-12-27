@@ -1,3 +1,13 @@
+# Smooth Lixus · Windows 11
+
+[Hướng dẫn tiếng Việt và nguồn đóng góp](LIXUS.md) · [Source branch](https://github.com/LixusThinh/smooth/tree/lixus/windows)
+
+This fork adds a local AI session panel, GPU monitoring, a notification island, optional Windows banner suppression, Antigravity quota groups and Liquid Glass. Build with `cargo build --profile fast --locked`. Run `target\fast\smooth.exe --lixus` once to initialize the Vietnamese preset, then launch after quitting upstream Smooth. The links below refer to the original project and its binaries.
+
+![AI session panel with demo data](docs/images/lixus-sessions.png)
+
+## Original Smooth documentation
+
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Smooth</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>

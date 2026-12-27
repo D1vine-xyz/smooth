@@ -207,23 +207,59 @@ impl App {
                     self.st.toast = None;
                     self.dirty |= topic::NOTES;
                 }
+                if let Some(thread) = id.strip_prefix("codex:") {
+                    if crate::sessions::uuid(thread) {
+                        self.act(Act::Url(format!("codex://threads/{thread}")), at);
+                    }
+                    return;
+                }
+                if id.starts_with("claude:") {
+                    self.say("Claude Code", tr("Return to the terminal"));
+                    return;
+                }
+                if id.starts_with("agy:") {
+                    if let Some(a) = self.st.apps.iter().find(|a| a.name.eq_ignore_ascii_case("Antigravity")) {
+                        self.act(Act::App(a.id.clone()), at);
+                    } else {
+                        self.say("Antigravity", tr("Not on this PC"));
+                    }
+                    return;
+                }
                 if let Some(link) = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::link(&r, &id)) {
                     self.act(Act::Url(link), at);
                 }
             }
             Act::NoteOpen(id) => {
-                let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
-                self.dismiss(id);
-                match note {
-                    Some(notify::Note { link: Some(l), .. }) => self.act(Act::Url(l), at),
-                    Some(n) if !n.aumid.is_empty() => self.show(&self.st.sender(&n)),
-                    _ => {}
+                let Some(note) = self.st.notes.iter().find(|n| n.id == id).or_else(|| self.st.toast.as_ref().map(|t| &t.note).filter(|n| n.id == id)).cloned() else { return };
+                // Temporary balloons all share id zero. Never dismiss a newer
+                // one when the worker comes back.
+                if id == 0 {
+                    self.dismiss(id);
+                    if note.link.is_none() && note.aumid.is_empty() {
+                        return;
+                    }
                 }
+                let sender = self.st.sender(&note);
+                let window = self.st.notification_window(&note, &sender);
+                self.expect();
+                self.close(false);
+                self.poke(&sender, Poke::Hop(STEP));
+                jobs::open_note(&self.link, note, sender, window, self.st.cfg.ai.codex);
             }
-            Act::NoteDismiss(id) => self.dismiss(id),
+            Act::NoteSelect(id) => {
+                self.st.selected_note = if self.st.selected_note == id { None } else { id };
+                self.dirty |= topic::NOTES | topic::VIEW;
+            }
+            Act::NoteDismiss(id) => {
+                if self.st.selected_note == Some(id) {
+                    self.st.selected_note = None;
+                }
+                self.dismiss(id);
+            }
             Act::NotesClear => {
                 self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
+                self.st.selected_note = None;
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
             }
@@ -456,17 +492,6 @@ impl App {
             }
         }
     }
-    /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
-    fn show(&mut self, id: &str) {
-        // On whatever screen it is.
-        let all: Vec<isize> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.hwnd).collect();
-        let Some(w) = smooth_core::tasks::to_show(&all, self.st.active) else {
-            return self.launch(id.to_string(), false);
-        };
-        self.close(false);
-        self.poke(id, Poke::Hop(STEP));
-        wins::activate(w);
-    }
     fn launch(&mut self, id: String, admin: bool) {
         self.expect();
         self.close(false);
@@ -483,7 +508,7 @@ impl App {
             self.close(true);
         }
     }
-    fn dismiss(&mut self, id: u32) {
+    pub fn dismiss(&mut self, id: u32) {
         if id != 0 {
             self.to.notes(notify::Cmd::Remove(id));
             self.st.notes.retain(|n| n.id != id);

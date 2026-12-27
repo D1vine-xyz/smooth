@@ -213,6 +213,59 @@ pub fn activate(h: isize) {
     }
     front(h);
 }
+/// A running Codex instance can accept a thread link while remaining minimized.
+/// Give its original process permission to raise the correct window first. If
+/// neither focus nor input has changed, restore the known sender ourselves.
+pub fn open_thread(target: &str, h: isize, expected_pid: u32) -> bool {
+    if expected_pid == 0 || pid(hwnd(h)) != expected_pid {
+        return crate::util::open(target);
+    }
+    let front = foreground();
+    let stamp = crate::util::last_input();
+    unsafe {
+        let _ = AllowSetForegroundWindow(expected_pid);
+    }
+    if !crate::util::open(target) {
+        return bring_sender(h, expected_pid);
+    }
+    if front == 0 || stamp.is_none() || pid(hwnd(front)) == expected_pid {
+        return true;
+    }
+    for _ in 0..10 {
+        std::thread::sleep(Duration::from_millis(50));
+        if foreground() != front || crate::util::last_input() != stamp || pid(hwnd(h)) != expected_pid {
+            // The link chose a different window, or the user moved on.
+            return true;
+        }
+    }
+    bring_sender(h, expected_pid)
+}
+
+/// For notification clicks, check that a restore actually reached the intended
+/// process. A stale HWND or a refused foreground switch must not swallow a click.
+/// Called only on the click worker as restoring a minimized app is asynchronous.
+pub fn bring_sender(h: isize, expected_pid: u32) -> bool {
+    if expected_pid == 0 || pid(hwnd(h)) != expected_pid {
+        return false;
+    }
+    let stamp = crate::util::last_input();
+    activate(h);
+    for _ in 0..20 {
+        let front = foreground();
+        if pid(hwnd(h)) != expected_pid {
+            return false;
+        }
+        if (front == h || root_owner(front) == h) && unsafe { IsWindowVisible(hwnd(h)).as_bool() && !IsIconic(hwnd(h)).as_bool() } {
+            return true;
+        }
+        if stamp != crate::util::last_input() {
+            // Don't launch over another app the user has already switched to.
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    false
+}
 /// Give it the keyboard, whatever state it is in.
 pub fn front(h: isize) {
     // Bring its open dialog, if there is one.
@@ -537,6 +590,41 @@ pub enum Change {
     Bubble(isize),
 }
 
+/// Hide native Windows toast notification banners while Smooth shows them on the bar.
+pub static HIDE_TOASTS: AtomicBool = AtomicBool::new(false);
+
+fn is_toast_popup(cls: &str, exe: &str, title: &str, ex_style: u32, r: RECT, screen: RECT) -> bool {
+    if cls != "Windows.UI.Core.CoreWindow" {
+        return false;
+    }
+    let stem = file_stem(exe);
+    if !stem.eq_ignore_ascii_case("ShellExperienceHost") && !stem.eq_ignore_ascii_case("ShellHost") {
+        return false;
+    }
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    let (sw, sh) = (screen.right - screen.left, screen.bottom - screen.top);
+    if w <= 120 || h <= 40 || sw <= 0 || sh <= 0 || w * 2 >= sw || h * 2 >= sh {
+        return false;
+    }
+    (ex_style & WS_EX_NOACTIVATE.0) != 0 || title.eq_ignore_ascii_case("New notification")
+}
+
+fn is_toast_window(h: HWND) -> bool {
+    unsafe {
+        if !IsWindowVisible(h).as_bool() {
+            return false;
+        }
+        let mut r = RECT::default();
+        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetWindowRect(h, &mut r).is_err() || !GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() {
+            return false;
+        }
+        let exe = process_path(pid(h)).unwrap_or_default();
+        let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+        is_toast_popup("Windows.UI.Core.CoreWindow", &exe, &title(id(h)), ex, r, m.rcMonitor)
+    }
+}
+
 /// Report `Change::Moved` as well.
 pub static FOLLOW: AtomicBool = AtomicBool::new(false);
 /// While a window is dragged it moves with every step of the mouse; this often is enough.
@@ -570,10 +658,21 @@ pub fn watch(post: Post<Change>) {
                 MOVED.set(Some(now));
                 Change::Moved
             }
+            EVENT_OBJECT_UNCLOAKED => {
+                if HIDE_TOASTS.load(Relaxed) && class(h) == "Windows.UI.Core.CoreWindow" && is_toast_window(h) {
+                    let _ = unsafe { ShowWindowAsync(h, SW_HIDE) };
+                    return;
+                }
+                Change::List
+            }
             EVENT_OBJECT_SHOW => {
                 match class(h).as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
+                    "Windows.UI.Core.CoreWindow" if HIDE_TOASTS.load(Relaxed) && is_toast_window(h) => {
+                        let _ = unsafe { ShowWindowAsync(h, SW_HIDE) };
+                        return;
+                    }
                     _ => return,
                 }
                 // Explorer may show it as often as we hide it. Whoever hears of it looks again a little later.
@@ -731,5 +830,20 @@ mod tests {
         assert!(!is_shell_overlay("CabinetWClass", r"C:\Windows\explorer.exe"));
         assert!(!is_shell_overlay("Chrome_WidgetWin_1", r"C:\Program Files\Google\Chrome\Application\chrome.exe"));
         assert!(!is_shell_overlay("GLFW30", r"C:\Program Files\Java\bin\javaw.exe"));
+    }
+    #[test]
+    fn toast_popup_matches_windows_banner_and_not_flyouts() {
+        let screen = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let banner = RECT { left: 1540, top: 900, right: 1904, bottom: 1020 };
+        let host = r"C:\Windows\SystemApps\ShellExperienceHost_cw5n1h2txyewy\ShellExperienceHost.exe";
+        assert!(is_toast_popup("Windows.UI.Core.CoreWindow", host, "New notification", WS_EX_NOACTIVATE.0, banner, screen));
+        assert!(is_toast_popup("Windows.UI.Core.CoreWindow", host, "اعلان جدید", WS_EX_NOACTIVATE.0, banner, screen));
+        assert!(is_toast_popup("Windows.UI.Core.CoreWindow", r"C:\Windows\System32\ShellHost.exe", "New notification", 0, banner, screen));
+        // Full-height Notification Center or interactive Quick Settings flyout must not be hidden.
+        let center = RECT { left: 1520, top: 40, right: 1904, bottom: 1020 };
+        assert!(!is_toast_popup("Windows.UI.Core.CoreWindow", host, "Notification Center", 0, center, screen));
+        assert!(!is_toast_popup("Windows.UI.Core.CoreWindow", host, "Quick settings", 0, banner, screen));
+        // Regular apps are never touched.
+        assert!(!is_toast_popup("Windows.UI.Core.CoreWindow", r"C:\Windows\SystemApps\SystemSettings.exe", "Settings", WS_EX_NOACTIVATE.0, banner, screen));
     }
 }

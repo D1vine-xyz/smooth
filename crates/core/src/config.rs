@@ -95,8 +95,11 @@ pub enum Island {
     Status,
     Pill,
     Apps,
+    Notifications,
+    Sessions,
     Memory,
     Cpu,
+    Gpu,
     Disk,
     Network,
     Ai,
@@ -112,8 +115,11 @@ impl Island {
         Island::Status,
         Island::Pill,
         Island::Apps,
+        Island::Notifications,
+        Island::Sessions,
         Island::Memory,
         Island::Cpu,
+        Island::Gpu,
         Island::Disk,
         Island::Network,
         Island::Ai,
@@ -167,6 +173,20 @@ pub struct General {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Look {
+    pub material: Material,
+    pub shadow: bool,
+    pub shadow_radius: f32,
+    pub shadow_opacity: f32,
+    pub blur: u32,
+    pub glass_refraction: f32,
+    pub glass_depth: f32,
+    pub glass_dispersion: f32,
+    pub glass_frost: f32,
+    pub glass_light_angle: f32,
+    pub glass_light_intensity: f32,
+    pub glass_splay: f32,
+    pub glass_border: f32,
+
     pub theme: Theme,
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
@@ -259,6 +279,8 @@ pub struct SearchCfg {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Alerts {
+    pub hide_banners: bool,
+    pub session_popups: bool,
     pub do_not_disturb: bool,
     pub in_pill: bool,
     pub codes: bool,
@@ -292,6 +314,8 @@ pub struct Ai {
     /// Read what the Claude app and Claude Code tell.
     pub claude: bool,
     pub codex: bool,
+    /// Read limits from Google Antigravity (`agy usage --json`).
+    pub antigravity: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
@@ -316,13 +340,26 @@ impl Default for General {
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
-            updates: true,
+            updates: false,
         }
     }
 }
 impl Default for Look {
     fn default() -> Self {
         Self {
+            material: Material::Blur,
+            shadow: true,
+            shadow_radius: 34.0,
+            shadow_opacity: 1.0,
+            blur: 9,
+            glass_refraction: 68.0,
+            glass_depth: 38.0,
+            glass_dispersion: 48.0,
+            glass_frost: 0.0,
+            glass_light_angle: -45.0,
+            glass_light_intensity: 54.0,
+            glass_splay: 76.0,
+            glass_border: 0.0,
             theme: Theme::Auto,
             glass: Glass::Live,
             tint: 0.62,
@@ -340,7 +377,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Notifications, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -376,7 +413,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { hide_banners: false, session_popups: false, do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {
@@ -392,7 +429,7 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { t3: true, claude: true, codex: true, antigravity: false, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Ai {
@@ -441,7 +478,7 @@ impl Config {
     }
     /// Does anything need the notifications of other programs? If not, nobody reads them.
     pub fn reads_notifications(&self) -> bool {
-        self.home.notifications || self.alerts.in_pill || self.alerts.codes
+        self.home.notifications || self.alerts.in_pill || self.alerts.codes || self.bar.order.contains(&Island::Notifications)
     }
     pub fn repair(&mut self) {
         // A language this version does not have, from a newer one or a typo, follows the system.
@@ -455,6 +492,18 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        self.look.shadow_radius = if self.look.shadow_radius.is_finite() { self.look.shadow_radius.clamp(0.0, 64.0) } else { 34.0 };
+        self.look.shadow_opacity = if self.look.shadow_opacity.is_finite() { self.look.shadow_opacity.clamp(0.0, 1.0) } else { 1.0 };
+        self.look.blur = self.look.blur.min(24);
+        let clamp = |v: f32, lo: f32, hi: f32, def: f32| if v.is_finite() { v.clamp(lo, hi) } else { def };
+        self.look.glass_refraction = clamp(self.look.glass_refraction, 0.0, 100.0, 68.0);
+        self.look.glass_depth = clamp(self.look.glass_depth, 4.0, 60.0, 38.0);
+        self.look.glass_dispersion = clamp(self.look.glass_dispersion, 0.0, 100.0, 48.0);
+        self.look.glass_frost = clamp(self.look.glass_frost, 0.0, 24.0, 0.0);
+        self.look.glass_light_angle = clamp(self.look.glass_light_angle, -180.0, 180.0, -45.0);
+        self.look.glass_light_intensity = clamp(self.look.glass_light_intensity, 0.0, 100.0, 54.0);
+        self.look.glass_splay = clamp(self.look.glass_splay, 0.0, 100.0, 76.0);
+        self.look.glass_border = clamp(self.look.glass_border, 0.0, 100.0, 0.0);
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -559,3 +608,8 @@ mod tests {
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
     }
 }
+
+choice!(
+    /// Material for the bar and its panels.
+    Material { Blur, Glass }
+);
