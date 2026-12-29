@@ -3,6 +3,27 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.2
+
+### Smooth 0.6.2 cho Windows 11 x64
+
+- Đặt thanh ứng dụng ở cạnh trái, phải, trên hoặc dưới. Chọn **Tự động ẩn → Luôn luôn** để thanh thu lại ngay khi chuột rời đi.
+- Chọn **Thông báo → Dynamic Island → Xem thử** để xem thông báo có vòng đếm ngược. Nút chuông vẫn mở danh sách thông báo.
+- Bật chuyển động riêng cho Smooth trong **Giao diện**, kể cả khi Windows tắt hiệu ứng.
+- Khi đếm ngược, Smooth chỉ vẽ lại viên thuốc đang hiển thị. Thanh dọc tái sử dụng kích thước đã đo và dùng chung danh sách ứng dụng khi không cần lọc theo màn hình.
+
+### Cài đặt và cập nhật
+
+1. Tải **smooth.exe** ở mục Assets. Thoát Smooth đang chạy trước khi mở bản mới.
+2. Để dùng thử bên cạnh thanh Windows, chạy `smooth.exe --try`. Để cài cho tài khoản Windows hiện tại, chạy `smooth.exe --install`.
+3. Bản này dùng chung thư mục cài đặt và cấu hình với Smooth Lixus. Cài đặt sẽ thay thế bản Lixus đã cài. Bạn có thể sao lưu `%LOCALAPPDATA%\SmoothLixus` trước khi chuyển phiên bản.
+
+Khi bật kiểm tra cập nhật, bản 0.6.2 sẽ tìm bản mới tại [D1vine-xyz/smooth](https://github.com/D1vine-xyz/smooth/releases). Tệp **SHA256SUMS.txt** chứa mã kiểm tra của **smooth.exe**.
+
+### Nguồn gốc
+
+Dựa trên [Smooth của Szymon (@fursonek)](https://github.com/fursonek/smooth) và [Smooth Lixus 0.6.1 của @LixusThinh](https://github.com/LixusThinh/smooth). Bản cải tiến do [@D1vine-xyz](https://github.com/D1vine-xyz) phát triển tiếp theo giấy phép GPL-3.0-only.
+
 ## 0.6.1
 
 ### Smooth Lixus for Windows 11 x64

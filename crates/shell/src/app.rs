@@ -41,6 +41,7 @@ pub enum Tick {
     Stats,
     /// Something the pill shows has run out.
     Pill,
+    Countdown,
     Windows,
     /// Is anything covering a screen?
     Look,
@@ -526,13 +527,8 @@ impl App {
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
-            // Align countdown frames to the expiry so unrelated updates cannot postpone them.
-            if !self.motion.reduced && self.visible && self.screens.iter().any(|s| s.side.shows(Island::Pill)) && self.st.pill() == Pill::Toast {
-                let frame = Duration::from_millis(125);
-                let remaining = t - now;
-                self.at(Tick::Pill, t - frame * (remaining.as_millis().saturating_sub(1) / 125) as u32);
-            }
         }
+        self.schedule_countdown();
         let dance = self.visible && !self.game && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
         let player = self.st.track.as_ref().filter(|_| dance).map(|t| t.app.clone());
         if player != self.listening {
@@ -547,6 +543,19 @@ impl App {
                     s.levels(&[0.0; 5], time);
                 }
             }
+        }
+    }
+
+    fn schedule_countdown(&mut self) {
+        self.cancel(Tick::Countdown);
+        if self.motion.reduced || !self.visible || self.game || self.st.toast.is_none() || self.st.pill() != Pill::Toast {
+            return;
+        }
+        if !self.screens.iter().any(|s| s.side.shows(Island::Pill) && s.surface(Slot::Bar(Island::Pill)).is_some_and(|p| p.what == What::Island(Island::Pill))) {
+            return;
+        }
+        if let Some(next) = self.st.toast.as_ref().and_then(|t| countdown_frame(Instant::now(), t.until)) {
+            self.at(Tick::Countdown, next);
         }
     }
 
@@ -584,6 +593,17 @@ impl App {
                     },
                 };
                 let _ = self.to.stats.send(ask);
+            }
+            Tick::Countdown => {
+                // Expiry and content changes still take the normal layout path.
+                if self.dirty == 0 && self.st.pill() == Pill::Toast && self.visible && !self.game && !self.motion.reduced {
+                    for screen in &mut self.screens {
+                        if screen.side.shows(Island::Pill) && screen.with(&self.st, self.motion, Slot::Bar(Island::Pill), |cx, s| s.repaint_countdown(cx)).is_some_and(|r| r.is_err()) {
+                            self.dirty |= topic::PILL;
+                        }
+                    }
+                    self.schedule_countdown();
+                }
             }
             Tick::Pill => {
                 let now = Instant::now();
@@ -2337,6 +2357,13 @@ pub fn start(run: Run) -> Result<()> {
     Ok(())
 }
 
+// Stay aligned to the toast deadline without scheduling a redundant final frame.
+fn countdown_frame(now: Instant, until: Instant) -> Option<Instant> {
+    const FRAME_MS: u64 = 125;
+    let frames = until.saturating_duration_since(now).as_millis().saturating_sub(1) / u128::from(FRAME_MS);
+    (frames > 0).then(|| until - Duration::from_millis(frames as u64 * FRAME_MS))
+}
+
 fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BANDS]) -> Option<[f32; os::audio::BANDS]> {
     (listening && playing).then_some(incoming)
 }
@@ -2345,6 +2372,15 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 mod tests {
     use super::*;
 
+    #[test]
+    fn countdown_never_delays_expiry_or_restarts_on_other_updates() {
+        let now = Instant::now();
+        let ms = |n| now + Duration::from_millis(n);
+        assert_eq!(countdown_frame(now, ms(10000)), Some(ms(125)));
+        assert_eq!(countdown_frame(ms(100), ms(10000)), Some(ms(125)));
+        assert_eq!(countdown_frame(ms(9875), ms(10000)), None);
+        assert_eq!(countdown_frame(ms(10001), ms(10000)), None);
+    }
     #[test]
     fn step_aside_survives_native_start_menu_until_focus_leaves() {
         // Enter game mode when a fullscreen game covers a screen.

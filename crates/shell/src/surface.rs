@@ -812,6 +812,15 @@ impl Surface {
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
         Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h) * cx.scale }
     }
+    /// The countdown only changes pixels. Keep layout, hit regions and accessibility state.
+    pub fn repaint_countdown(&self, cx: &Cx) -> Result<()> {
+        if self.what != What::Island(smooth_core::config::Island::Pill) {
+            return Ok(());
+        }
+        self.page.chrome.paint(self.rect.w, self.rect.h, cx.scale, |p| {
+            views::bar::draw_toast_banner(&mut Ui::new(p, cx.st, cx.ctx));
+        })
+    }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
         let key = views::key(cx.st, what);

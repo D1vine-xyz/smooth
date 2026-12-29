@@ -1,5 +1,9 @@
 # Smooth cho Windows 11 · Bản cải tiến của D1vine-xyz
 
+**[Tải smooth.exe cho Windows 11 x64](https://github.com/D1vine-xyz/smooth/releases/latest/download/smooth.exe)** · [Ghi chú phát hành và SHA-256](https://github.com/D1vine-xyz/smooth/releases/latest)
+
+Thoát Smooth trước khi mở bản mới. Chạy `smooth.exe --try` để dùng thử bên cạnh thanh Windows, hoặc `smooth.exe --install` để cài cho người dùng hiện tại. Bản này dùng chung thư mục cài đặt và cấu hình với Smooth Lixus. Từ phiên bản 0.6.2, tính năng kiểm tra cập nhật lấy bản phát hành từ kho của D1vine-xyz.
+
 Bản này phát triển tiếp từ **Smooth Lixus 0.6.1**. Bạn có thể đặt thanh ứng dụng ở cả bốn cạnh màn hình, bật chuyển động riêng cho Smooth và xem thông báo ngay trên nút trung tâm.
 
 ## Tác giả và nguồn gốc
@@ -14,7 +18,7 @@ Mã ứng dụng tiếp tục sử dụng [GPL-3.0-only](LICENSE). Các thành p
 
 ## Dùng bản cải tiến
 
-Trên Windows có Rust, chạy `cargo build --profile fast --locked` ở thư mục gốc. Thoát phiên bản Smooth đang chạy rồi mở `target\fast\smooth.exe`. Các liên kết tải xuống bên dưới thuộc các phiên bản trước.
+Để tự biên dịch trên Windows có Rust, chạy `cargo build --release --locked -p smooth-shell` ở thư mục gốc rồi mở `target\release\smooth.exe`. Các liên kết tải xuống bên dưới thuộc các phiên bản trước.
 
 - **Thanh ứng dụng → Vị trí trên màn hình** cho phép chọn Dưới cùng, Trên cùng, Trái hoặc Phải.
 - **Thanh ứng dụng → Tự động ẩn → Luôn luôn** giúp thanh thu lại ngay khi chuột rời đi.

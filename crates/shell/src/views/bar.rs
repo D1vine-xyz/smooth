@@ -829,7 +829,7 @@ fn toast_width(st: &State, sh: &Shared, ctx: Ctx) -> f32 {
     preferred.min(room.max(196.0))
 }
 
-fn draw_toast_banner(ui: &mut Ui) {
+pub(crate) fn draw_toast_banner(ui: &mut Ui) {
     let Some(t) = &ui.st.toast else { return };
     let n = &t.note;
     let a = ui.p.area();
