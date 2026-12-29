@@ -1,4 +1,26 @@
-# Smooth Lixus · Windows 11
+# Smooth cho Windows 11 · Bản cải tiến của D1vine-xyz
+
+Bản này phát triển tiếp từ **Smooth Lixus 0.6.1**. Bạn có thể đặt thanh ứng dụng ở cả bốn cạnh màn hình, bật chuyển động riêng cho Smooth và xem thông báo ngay trên nút trung tâm.
+
+## Tác giả và nguồn gốc
+
+| Phiên bản | Tác giả và đóng góp |
+| --- | --- |
+| [Smooth 0.6.0](https://github.com/fursonek/smooth/commit/f8599a83c7216d11eca02cb884f4af203839281f) | [Szymon (@fursonek)](https://github.com/fursonek) khởi tạo [Smooth](https://github.com/fursonek/smooth). Tác giả cùng các cộng tác viên phát triển thanh ứng dụng, nút trung tâm, bảng chính, menu Start và trình chuyển cửa sổ. |
+| [Smooth Lixus 0.6.1](https://github.com/LixusThinh/smooth/commit/5bd2113fb615b72520f6e5969c09ccbbd52bda3d) | [Lixus (@LixusThinh)](https://github.com/LixusThinh) phát triển [bản fork trực tiếp từ Smooth](https://github.com/LixusThinh/smooth), tích hợp bảng phiên AI, theo dõi GPU, khu vực thông báo riêng và Liquid Glass. [LIXUS.md](LIXUS.md#source-and-licensing) ghi nhận các tác giả đóng góp cho những tính năng này. |
+| [Bản cải tiến hiện tại](https://github.com/D1vine-xyz/smooth/commit/8c8dc22d3c6e7fc4577907f6b308066550dd1b7e) | [@D1vine-xyz](https://github.com/D1vine-xyz) fork từ **LixusThinh/smooth**, thêm thanh dọc trái và phải, tùy chọn chuyển động độc lập với Windows, thông báo kiểu Dynamic Island có vòng đếm ngược và chế độ thu thanh ngay khi chuột rời đi. |
+
+Mã ứng dụng tiếp tục sử dụng [GPL-3.0-only](LICENSE). Các thành phần đi kèm giữ giấy phép tương ứng.
+
+## Dùng bản cải tiến
+
+Trên Windows có Rust, chạy `cargo build --profile fast --locked` ở thư mục gốc. Thoát phiên bản Smooth đang chạy rồi mở `target\fast\smooth.exe`. Các liên kết tải xuống bên dưới thuộc các phiên bản trước.
+
+- **Thanh ứng dụng → Vị trí trên màn hình** cho phép chọn Dưới cùng, Trên cùng, Trái hoặc Phải.
+- **Thanh ứng dụng → Tự động ẩn → Luôn luôn** giúp thanh thu lại ngay khi chuột rời đi.
+- **Thông báo → Dynamic Island → Xem thử** hiển thị thông báo mẫu.
+
+## Smooth Lixus · Tài liệu của LixusThinh
 
 [Download Smooth Lixus](https://github.com/LixusThinh/smooth/releases/latest) · [Hướng dẫn tiếng Việt và nguồn đóng góp](LIXUS.md) · [Source branch](https://github.com/LixusThinh/smooth/tree/main)
 
