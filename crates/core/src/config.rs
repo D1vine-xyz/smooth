@@ -15,7 +15,19 @@ macro_rules! choice {
     };
 }
 
-choice!(Edge { Bottom, Top });
+choice!(Edge { Bottom, Top, Left, Right });
+impl Edge {
+    pub fn vertical(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
+    pub fn axis(self, x: f32, y: f32) -> f32 {
+        if self.vertical() {
+            y
+        } else {
+            x
+        }
+    }
+}
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
@@ -194,6 +206,7 @@ pub struct Look {
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
+    pub force_motion: bool,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
     pub marquee: bool,
@@ -365,6 +378,7 @@ impl Default for Look {
             tint: 0.62,
             accent: String::new(),
             font: String::new(),
+            force_motion: false,
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             marquee: true,

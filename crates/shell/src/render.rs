@@ -95,6 +95,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             ]);
             What::Widget(Island::Sessions)
         }
+        "bar-left" | "bar-right" | "bar-left-volume" | "bar-right-code" | "bar-right-toast" => {
+            use smooth_core::config::Edge;
+            st.cfg.bar.edge = if name.starts_with("bar-left") { Edge::Left } else { Edge::Right };
+            if let Some(mode) = name.split('-').nth(2) {
+                pick(st, &format!("pill-{mode}"))?;
+            }
+            return Some(vec![]);
+        }
         "bar" => return Some(vec![]),
         "home" => What::Home,
         "month" => {
@@ -461,6 +469,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     let (w, h) = match list.first() {
+        None if st.cfg.bar.edge.vertical() => ((views::bar::size(st, sh, ctx, Island::Pill).0 + 40.0).max(130.0), ctx.h),
         None => (1920.0, 130.0),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
@@ -477,7 +486,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
             None => {
                 let all = layout::islands(st, sh, &mut ctx, None);
                 for (i, r) in all {
-                    let r = r.offset(0.0, h - ctx.h);
+                    let r = r.offset(if st.cfg.bar.edge == smooth_core::config::Edge::Right { w - ctx.w } else { 0.0 }, h - ctx.h);
                     let what = What::Island(i);
                     glass(p, st, r, views::radius(&what, r.h));
                     view(p, st, ctx, &what, r);

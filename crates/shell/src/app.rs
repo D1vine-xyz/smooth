@@ -202,7 +202,6 @@ pub struct App {
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
-    pub(crate) hide_deadline: Option<Instant>,
     pub game: bool,
     visible: bool,
     /// The player whose sound moves the bars.
@@ -312,7 +311,6 @@ impl App {
             covered: vec![],
             reached: vec![],
             revealed: None,
-            hide_deadline: None,
             game: false,
             visible: true,
             listening: None,
@@ -528,6 +526,12 @@ impl App {
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
+            // Align countdown frames to the expiry so unrelated updates cannot postpone them.
+            if !self.motion.reduced && self.visible && self.screens.iter().any(|s| s.side.shows(Island::Pill)) && self.st.pill() == Pill::Toast {
+                let frame = Duration::from_millis(125);
+                let remaining = t - now;
+                self.at(Tick::Pill, t - frame * (remaining.as_millis().saturating_sub(1) / 125) as u32);
+            }
         }
         let dance = self.visible && !self.game && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
         let player = self.st.track.as_ref().filter(|_| dance).map(|t| t.app.clone());
@@ -624,7 +628,6 @@ impl App {
             }
             Tick::Reveal => {
                 if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
-                    self.hide_deadline = None;
                     self.revealed = Some(s.m.id);
                     self.look_around();
                 }
@@ -825,6 +828,7 @@ impl App {
                 self.save();
             }
             Ev::Call(Call::Quit) => self.quit(),
+            Ev::Call(Call::PreviewIsland) => self.preview_island(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
             Ev::Drag(h, at) => self.dragged(h, at),
@@ -1240,7 +1244,7 @@ impl App {
                 MotionSpeed::Normal => Speed::Normal,
                 MotionSpeed::Snappy => Speed::Snappy,
             },
-            reduced: !sys.animations,
+            reduced: !sys.animations && !cfg.look.force_motion,
         };
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
     }
@@ -1532,19 +1536,9 @@ impl App {
             let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
             let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None) || self.in_tray_menu();
             if near || busy {
-                self.hide_deadline = None;
+                // Fallback for gaps between islands where Windows sends no mouse events.
                 self.after(Tick::Look, 100);
-            } else if self.st.cfg.bar.hide == Hide::Always && !covered.contains(&m) && !self.game {
-                let now = Instant::now();
-                let until = *self.hide_deadline.get_or_insert(now + Duration::from_secs(5));
-                if now < until {
-                    self.at(Tick::Look, until.min(now + Duration::from_millis(100)));
-                } else {
-                    self.hide_deadline = None;
-                    self.revealed = None;
-                }
             } else {
-                self.hide_deadline = None;
                 self.revealed = None;
             }
         }
@@ -1613,18 +1607,30 @@ impl App {
     /// How far the pointer is from the edge the bar is at, if it is on that screen.
     pub fn depth(&self, s: &Overlay) -> Option<i32> {
         let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then_some(if self.st.cfg.bar.edge == Edge::Bottom { s.m.y + s.m.h - y } else { y - s.m.y })
+        (util::monitor_at(x, y) == s.m.id).then_some(match self.st.cfg.bar.edge {
+            Edge::Bottom => s.m.y + s.m.h - y,
+            Edge::Top => y - s.m.y,
+            Edge::Left => x - s.m.x,
+            Edge::Right => s.m.x + s.m.w - x,
+        })
     }
     /// Where along the bar the pointer is, if it is on that screen.
     fn along(&self, s: &Overlay) -> Option<f32> {
         let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then(|| s.point(x - s.m.x, 0).0)
+        (util::monitor_at(x, y) == s.m.id).then(|| {
+            let (a, b) = s.point(x - s.m.x, y - s.m.y);
+            self.st.cfg.bar.edge.axis(a, b)
+        })
     }
     pub fn at_edge(&self, s: &Overlay) -> bool {
         self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0))
     }
-    pub(crate) fn near(&self, s: &Overlay) -> bool {
-        self.depth(s).is_some_and(|d| (d as f32) < 80.0 * s.scale)
+    fn near(&self, s: &Overlay) -> bool {
+        let Some(depth) = self.depth(s) else { return false };
+        let (x, y) = self.pointer();
+        let (x, y) = s.desktop_point(x, y);
+        // Keep the narrow gaps usable and include the expanded notification.
+        depth as f32 <= (crate::layout::MARGIN + crate::views::bar::PILL_H) * s.scale || s.island(Island::Pill).is_some_and(|r| r.contains(x, y))
     }
 
     fn power(&mut self) -> bool {
@@ -1929,6 +1935,9 @@ impl App {
             self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
             self.dirty |= topic::NOTES;
         }
+    }
+    pub fn preview_island(&mut self) {
+        self.say("Dynamic Island", &format!("{} · {} s", tr("Notifications"), self.st.cfg.alerts.seconds));
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {

@@ -65,6 +65,9 @@ impl App {
                 if matches!(self.grab, Grab::None) && !self.run.hands_off {
                     if let Some(n) = self.index(h) {
                         self.point(n, None);
+                        if self.revealed == Some(self.screens[n].m.id) {
+                            self.after(Tick::Look, 0);
+                        }
                     }
                 }
             }
@@ -93,7 +96,8 @@ impl App {
         if !self.at_edge(&self.screens[n]) {
             return;
         }
-        let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
+        let (a, b) = self.screens[n].desktop_point(self.last.0, self.last.1);
+        let x = self.st.cfg.bar.edge.axis(a, b);
         self.screens[n].touched(&self.st, self.motion, x);
         self.after(Tick::Reveal, 30);
     }
@@ -107,9 +111,6 @@ impl App {
         }
         if matches!(self.grab, Grab::Window) {
             return self.haul();
-        }
-        if self.hide_deadline.is_some() && self.revealed == Some(self.screens[n].m.id) && self.near(&self.screens[n]) {
-            self.hide_deadline = None;
         }
         self.at_the_edge(n);
         let (x, y) = self.screens[n].desktop_point(sx, sy);
@@ -139,7 +140,7 @@ impl App {
                         self.hide_tip();
                         self.feel(n, Slot::Bar(Island::Apps), place, None);
                         self.grab = Grab::App(key, h);
-                        self.drag_app(n, x);
+                        self.drag_app(n, self.st.cfg.bar.edge.axis(x, y));
                     }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
                         let i = *i;
@@ -148,7 +149,7 @@ impl App {
                         self.squeeze(n, Slot::Bar(i), false);
                         self.feel(n, Slot::Bar(i), place, None);
                         self.grab = Grab::Island(i);
-                        self.drag_island(n, i, x);
+                        self.drag_island(n, i, self.st.cfg.bar.edge.axis(x, y));
                     }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
                         let (place, px, py) = (*place, *px, *py);
@@ -174,10 +175,10 @@ impl App {
                 let (f, slot) = (*f, *slot);
                 self.place_caret(n, slot, f, x, true);
             }
-            Grab::App(..) => self.drag_app(n, x),
+            Grab::App(..) => self.drag_app(n, self.st.cfg.bar.edge.axis(x, y)),
             Grab::Island(i) => {
                 let i = *i;
-                self.drag_island(n, i, x);
+                self.drag_island(n, i, self.st.cfg.bar.edge.axis(x, y));
             }
             Grab::Window => {}
         }
@@ -231,8 +232,8 @@ impl App {
         self.pointer = at.map(|(x, y)| (win, x, y));
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         if hit == self.hover {
-            if let (true, Some((x, _))) = (over_apps, at) {
-                self.screens[n].lens_to(x);
+            if let (true, Some((x, y))) = (over_apps, at) {
+                self.screens[n].lens_to(self.st.cfg.bar.edge, self.st.cfg.bar.edge.axis(x, y));
             }
             return;
         }
@@ -245,7 +246,7 @@ impl App {
                     self.screens[k].lift(&self.st, i, false, self.motion);
                 }
                 if slot == Slot::Bar(Island::Apps) {
-                    self.screens[k].magnify(None, self.motion);
+                    self.screens[k].magnify(self.st.cfg.bar.edge, None, self.motion);
                 }
             }
         }
@@ -255,7 +256,7 @@ impl App {
                 self.screens[n].lift(&self.st, i, true, self.motion);
             }
             if over_apps && !matches!(was, Some((w, Slot::Bar(Island::Apps), _)) if w == win) {
-                self.screens[n].magnify(at.map(|a| a.0), self.motion);
+                self.screens[n].magnify(self.st.cfg.bar.edge, at.map(|a| self.st.cfg.bar.edge.axis(a.0, a.1)), self.motion);
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
@@ -564,16 +565,17 @@ impl App {
     }
 
     fn drag_app(&mut self, n: usize, x: f32) {
+        let edge = self.st.cfg.bar.edge;
         let Grab::App(id, _) = &self.grab else { return };
         let id = id.clone();
         let scale = self.screens[n].scale;
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| {
             s.page.held = Some(id.clone());
-            s.page.carry(&id, x - s.rect.x, scale)
+            s.page.carry(&id, x - edge.axis(s.rect.x, s.rect.y), scale, edge)
         });
         // The others make room.
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
-        let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, p.r.cx() + s.rect.x))).collect();
+        let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, edge.axis(p.r.cx() + s.rect.x, p.r.cy() + s.rect.y)))).collect();
         let Some(from) = centres.iter().position(|c| c.0 == id) else { return };
         let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, x);
         if to != from {
@@ -595,8 +597,13 @@ impl App {
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
         self.shown.held = Some((i, x));
         self.dirty |= topic::VIEW;
-        // The first island to the right of the pointer comes after it.
-        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
+        let edge = self.st.cfg.bar.edge;
+        let next = self.screens[n]
+            .bar
+            .iter()
+            .filter(|b| b.0 != i && edge.axis(b.1.rect.cx(), b.1.rect.cy()) > x)
+            .min_by(|a, b| edge.axis(a.1.rect.x, a.1.rect.y).total_cmp(&edge.axis(b.1.rect.x, b.1.rect.y)))
+            .map(|b| b.0);
         let mut order = self.st.cfg.bar.order.clone();
         order.retain(|o| *o != i);
         let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());
@@ -1239,9 +1246,6 @@ impl App {
         match at {
             Some((sx, sy)) => {
                 self.last = (sx, sy);
-                if self.hide_deadline.is_some() && self.revealed == Some(self.screens[n].m.id) && self.near(&self.screens[n]) {
-                    self.hide_deadline = None;
-                }
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
                 let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));

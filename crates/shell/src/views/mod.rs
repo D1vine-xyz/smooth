@@ -144,9 +144,7 @@ pub fn key(st: &State, w: &What) -> Key {
             },
             String::new(),
         ),
-        What::Island(I::Notifications) => {
-            (if st.toast_in_notifs() { st.toast.as_ref().map_or(String::new(), |t| format!("nt{}{}", t.note.id, t.note.title)) } else { format!("n{}", st.notes.len()) }, String::new())
-        }
+        What::Island(I::Notifications) => (format!("n{}", st.notes.len()), String::new()),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
@@ -192,6 +190,7 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 /// Corner radius of the glass.
 pub fn radius(w: &What, h: f32) -> f32 {
     match w {
+        What::Island(smooth_core::config::Island::Pill) => h / 2.0,
         What::Island(_) => (h / 2.0).min(24.0),
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,

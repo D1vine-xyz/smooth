@@ -194,6 +194,7 @@ pub enum Act {
     NoteSelect(Option<u32>),
     /// Show a thread of T3 Code.
     Agent(String),
+    PreviewToast,
     NoteDismiss(u32),
     NotesClear,
     CopyCode,
@@ -618,13 +619,9 @@ impl State {
             own
         }
     }
-    /// True when the dedicated Notifications island is on the bar and showing a live toast banner.
-    pub fn toast_in_notifs(&self) -> bool {
-        self.cfg.bar.order.contains(&Island::Notifications) && self.toast.as_ref().is_some_and(|t| t.until > Instant::now())
-    }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && !self.cfg.bar.order.contains(&Island::Notifications));
+        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume

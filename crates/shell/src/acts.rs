@@ -229,8 +229,16 @@ impl App {
                     self.act(Act::Url(link), at);
                 }
             }
+            Act::PreviewToast => {
+                self.close(false);
+                self.preview_island();
+            }
             Act::NoteOpen(id) => {
                 let Some(note) = self.st.notes.iter().find(|n| n.id == id).or_else(|| self.st.toast.as_ref().map(|t| &t.note).filter(|n| n.id == id)).cloned() else { return };
+                if id != 0 && self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {
+                    self.st.toast = None;
+                    self.dirty |= topic::PILL;
+                }
                 // Temporary balloons all share id zero. Never dismiss a newer
                 // one when the worker comes back.
                 if id == 0 {

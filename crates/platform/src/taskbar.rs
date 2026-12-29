@@ -220,22 +220,31 @@ pub fn settle() {
     }
 }
 
+use smooth_core::config::Edge;
 /// The screen-edge rectangle a strip reserves on `m`.
-pub fn strip_rect(m: &crate::util::Monitor, top: bool, height: i32) -> RECT {
+pub fn strip_rect(m: &crate::util::Monitor, edge: Edge, height: i32) -> RECT {
     let h = height.max(0);
-    let (from, to) = if top { (m.y, m.y + h) } else { (m.y + m.h - h, m.y + m.h) };
-    RECT { left: m.x, top: from, right: m.x + m.w, bottom: to }
+    let mut r = RECT { left: m.x, top: m.y, right: m.x + m.w, bottom: m.y + m.h };
+    match edge {
+        Edge::Top => r.bottom = r.top + h,
+        Edge::Bottom => r.top = r.bottom - h,
+        Edge::Left => r.right = r.left + h,
+        Edge::Right => r.left = r.right - h,
+    }
+    r
 }
 
 /// Whether `work` (`left, top, right, bottom`) still overlaps the reserved edge strip.
-pub fn strip_uncovered(work: (i32, i32, i32, i32), m: &crate::util::Monitor, top: bool, height: i32) -> bool {
+pub fn strip_uncovered(work: (i32, i32, i32, i32), m: &crate::util::Monitor, edge: Edge, height: i32) -> bool {
     if height <= 0 {
         return false;
     }
-    if top {
-        work.1 < m.y + height
-    } else {
-        work.3 > m.y + m.h - height
+    let r = strip_rect(m, edge, height);
+    match edge {
+        Edge::Left => work.0 < r.right,
+        Edge::Right => work.2 > r.left,
+        Edge::Top => work.1 < r.bottom,
+        Edge::Bottom => work.3 > r.top,
     }
 }
 
@@ -261,9 +270,14 @@ impl Strip {
         });
         Strip { hwnd }
     }
-    pub fn set(&self, m: &crate::util::Monitor, top: bool, height: i32) {
-        let rc = strip_rect(m, top, height);
-        let edge = if top { ABE_TOP } else { ABE_BOTTOM };
+    pub fn set(&self, m: &crate::util::Monitor, edge: Edge, height: i32) {
+        let rc = strip_rect(m, edge, height);
+        let edge = match edge {
+            Edge::Top => ABE_TOP,
+            Edge::Bottom => ABE_BOTTOM,
+            Edge::Left => ABE_LEFT,
+            Edge::Right => ABE_RIGHT,
+        };
         let hwnd = self.hwnd;
         ask(move || {
             let mut d = data(crate::util::hwnd(hwnd));
@@ -315,20 +329,23 @@ mod tests {
     #[test]
     fn strip_rect_and_work_area_check_top_and_bottom() {
         let m = crate::util::Monitor { id: 1, name: String::new(), x: -1920, y: 120, w: 1920, h: 1200, scale: 1.0, primary: false };
-        let bottom = strip_rect(&m, false, 60);
+        let bottom = strip_rect(&m, Edge::Bottom, 60);
         assert_eq!((bottom.left, bottom.top, bottom.right, bottom.bottom), (-1920, 1260, 0, 1320));
-        let top = strip_rect(&m, true, 60);
+        let top = strip_rect(&m, Edge::Top, 60);
         assert_eq!((top.left, top.top, top.right, top.bottom), (-1920, 120, 0, 180));
 
+        assert!(!strip_uncovered((-1860, 120, 0, 1320), &m, Edge::Left, 60));
+        assert!(!strip_uncovered((-1920, 120, -60, 1320), &m, Edge::Right, 60));
+        assert!(strip_uncovered((-1920, 120, 0, 1320), &m, Edge::Right, 60));
         // Full monitor work area leaves the strip uncovered.
-        assert!(strip_uncovered((-1920, 120, 0, 1320), &m, false, 60));
-        assert!(strip_uncovered((-1920, 120, 0, 1320), &m, true, 60));
+        assert!(strip_uncovered((-1920, 120, 0, 1320), &m, Edge::Bottom, 60));
+        assert!(strip_uncovered((-1920, 120, 0, 1320), &m, Edge::Top, 60));
         // Exact reservation or extra space reserved by another bar is covered.
-        assert!(!strip_uncovered((-1920, 120, 0, 1260), &m, false, 60));
-        assert!(!strip_uncovered((-1920, 120, 0, 1200), &m, false, 60));
-        assert!(!strip_uncovered((-1920, 180, 0, 1320), &m, true, 60));
-        assert!(!strip_uncovered((-1920, 220, 0, 1320), &m, true, 60));
-        assert!(!strip_uncovered((-1920, 120, 0, 1320), &m, false, 0));
+        assert!(!strip_uncovered((-1920, 120, 0, 1260), &m, Edge::Bottom, 60));
+        assert!(!strip_uncovered((-1920, 120, 0, 1200), &m, Edge::Bottom, 60));
+        assert!(!strip_uncovered((-1920, 180, 0, 1320), &m, Edge::Top, 60));
+        assert!(!strip_uncovered((-1920, 220, 0, 1320), &m, Edge::Top, 60));
+        assert!(!strip_uncovered((-1920, 120, 0, 1320), &m, Edge::Bottom, 0));
     }
     #[test]
     #[ignore = "opens a window of Windows for a moment"]

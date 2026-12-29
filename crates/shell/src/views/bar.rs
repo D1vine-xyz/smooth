@@ -29,11 +29,12 @@ struct Flow<'u, 'a, 'p> {
     c: Palette,
     x: f32,
     h: f32,
+    stacked: bool,
 }
 impl<'a, 'p> Flow<'_, 'a, 'p> {
     fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
-        let r = rect(self.x, 0.0, w, self.h);
         if let Some(ui) = &mut self.ui {
+            let r = if self.stacked { rect(0.0, self.x, PILL_H, w) } else { rect(self.x, 0.0, w, self.h) };
             f(ui, r);
         }
         self.x += w;
@@ -54,21 +55,27 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     }
 }
 
+// Only the icon groups stack. Temporary controls still read from left to right.
+fn stacked(st: &State, i: Island) -> bool {
+    st.cfg.bar.edge.vertical() && !(i == Island::Pill && matches!(st.pill(), Pill::Toast | Pill::Shot | Pill::Volume | Pill::Code))
+}
+
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
-    let h = if i == Island::Pill {
-        pill_height(st)
-    } else if i == Island::Notifications && st.toast_in_notifs() {
-        62.0
-    } else {
-        H
-    };
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
+    if i == Island::Pill && st.pill() == Pill::Toast {
+        return (toast_width(st, sh, ctx), TOAST_H);
+    }
+    let h = if i == Island::Pill { pill_height(st) } else { H };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h, stacked: stacked(st, i) };
     island(&mut f, st, ctx, i);
-    (f.x.ceil(), h)
+    if f.stacked {
+        (PILL_H, f.x.ceil())
+    } else {
+        (f.x.ceil(), h)
+    }
 }
 pub fn pill_height(st: &State) -> f32 {
     match st.pill() {
-        Pill::Toast => 62.0,
+        Pill::Toast => TOAST_H,
         _ => PILL_H,
     }
 }
@@ -82,13 +89,21 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
-        s.tip = match i {
-            Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
-            Island::ShowDesktop => Some(s.label.clone()),
-            _ => None,
+        s.tip = if stacked(st, i) {
+            Some(if s.detail.is_empty() { s.label.clone() } else { format!("{}  {}", s.label, s.detail) })
+        } else {
+            match i {
+                Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
+                Island::ShowDesktop => Some(s.label.clone()),
+                _ => None,
+            }
         };
     }
-    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
+    if i == Island::Pill && st.pill() == Pill::Toast {
+        draw_toast_banner(ui);
+        return;
+    }
+    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h, stacked: stacked(st, i) }, st, ctx, i);
 }
 
 /// What an island says, in words.
@@ -138,21 +153,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
-        Island::Notifications => {
-            if st.toast_in_notifs() {
-                let t = st.toast.as_ref()?;
-                Some((
-                    format!("{}: {}. {}", t.note.app, t.note.title, t.note.body),
-                    match &t.to {
-                        To::Sender => Act::NoteOpen(t.note.id),
-                        To::Thread(id) => Act::Agent(id.clone()),
-                        To::Update => Act::Open(What::Update),
-                    },
-                ))
-            } else {
-                w("Notifications")
-            }
-        }
+        Island::Notifications => w("Notifications"),
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
         Island::Sessions => w("AI agents"),
@@ -268,7 +269,7 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     if pins.is_empty() {
         return;
     }
-    let slots = ((ctx.w * 0.18 / 32.0) as usize).max(2);
+    let slots = ((st.cfg.bar.edge.axis(ctx.w, ctx.h) * 0.18 / 32.0) as usize).max(2);
     let visible = if pins.len() > slots { slots - 1 } else { pins.len() };
     f.gap(5.0);
     for &i in &pins[..visible] {
@@ -285,6 +286,35 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
 }
 
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
+    if f.stacked && !matches!(i, Island::Apps | Island::Tray) {
+        return f.add(PILL_H, |ui, r| {
+            let c = ui.c;
+            let glyph = match i {
+                Island::Pill => {
+                    let t = minutes(st.now);
+                    return ui.center(&format!("{:02}:{:02}", t / 60, t % 60), r, 12.5, 600, c.text);
+                }
+                Island::Status => {
+                    let s = ui.spot(r, tr("Quick settings"), 20.0, Act::Toggle(What::Quick(Quick::Main)));
+                    s.alt = Act::Open(What::Menu(Menu::Bar));
+                    volume_glyph(st)
+                }
+                Island::Memory => g::MEMORY,
+                Island::Cpu => g::CPU,
+                Island::Gpu => g::SCREEN,
+                Island::Disk => g::DISK,
+                Island::Network => net_glyph(st),
+                Island::Notifications => g::BELL,
+                Island::Ai => g::BOLT,
+                Island::Github => g::CODE,
+                Island::Sessions => g::FOCUS,
+                Island::ScreenTime => g::TIMER,
+                Island::Wallpaper => g::CAMERA,
+                _ => g::SCREEN,
+            };
+            ui.p.icon(glyph, r, 18.0, if i == Island::Pill { c.accent } else { c.text });
+        });
+    }
     let c = f.c;
     let day = Date::of(st.now);
     match i {
@@ -348,11 +378,6 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     f.gap(10.0);
     match i {
         Island::Notifications => {
-            if st.toast_in_notifs() {
-                f.x = 0.0;
-                draw_toast_banner(f, st);
-                return;
-            }
             if st.notes.is_empty() {
                 f.x = (f.h - 20.0) / 2.0;
                 f.add(20.0, |ui, r| ui.p.icon(g::BELL, r, 15.0, c.dim));
@@ -685,7 +710,7 @@ fn pill(f: &mut Flow, st: &State) {
                 let full = ui.p.measure(&t.title, 13.0, 600);
                 let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
                 let style = Ui::style(13.0, 600, c.text, Align::Left);
-                if full > r.w && st.cfg.look.marquee && st.look.animations {
+                if full > r.w && st.cfg.look.marquee && (st.look.animations || st.cfg.look.force_motion) {
                     ui.out.marquee = Some((title, t.title.clone(), style));
                 } else {
                     ui.p.text(&t.title, title, style);
@@ -729,7 +754,7 @@ fn pill(f: &mut Flow, st: &State) {
             });
             f.gap(8.0);
         }
-        Pill::Toast => draw_toast_banner(f, st),
+        Pill::Toast => {} // Measured and drawn directly in both orientations.
         Pill::Shot => {
             let Some((shot, item, place)) = st.shot.and_then(|s| Some((s, st.stash.get(s.id)?, shot_place(st)?))) else { return };
             f.gap(SHOT_GAP);
@@ -791,32 +816,69 @@ fn pill(f: &mut Flow, st: &State) {
     }
 }
 
-/// Live toast notification banner: rendered inside the Notifications island when enabled, or in the Pill.
-fn draw_toast_banner(f: &mut Flow, st: &State) {
-    let c = f.c;
-    let Some(Toast { note: n, .. }) = &st.toast else { return };
-    f.gap(16.0);
-    f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
-        _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
-        Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
-        None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
-        None => ui.p.icon(g::BELL, r, 20.0, c.dim),
-    });
-    f.gap(13.0);
-    let body = n.body.replace('\n', " · ");
-    let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
-    f.add(w, |ui, r| {
-        ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
-        ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
-    });
-    f.gap(8.0);
-    f.add(30.0, |ui, r| {
-        ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
-    });
-    f.gap(12.0);
+const TOAST_H: f32 = 76.0;
+
+fn toast_width(st: &State, sh: &Shared, ctx: Ctx) -> f32 {
+    let Some(t) = &st.toast else { return PILL_H };
+    let n = &t.note;
+    let title = sh.measure(&n.title, 14.0, 600, None).0;
+    let body = sh.measure(&n.body.replace(['\r', '\n'], " "), 13.0, 400, None).0;
+    let preferred = (title.max(body).ceil() + 132.0).clamp(320.0, 438.0);
+    // Keep space for Start, overflow and the status controls on narrow screens.
+    let room = if st.cfg.bar.edge.vertical() { ctx.w - 16.0 } else { ctx.w - 256.0 };
+    preferred.min(room.max(196.0))
 }
 
-/// `482913` → `482 913`.
+fn draw_toast_banner(ui: &mut Ui) {
+    let Some(t) = &ui.st.toast else { return };
+    let n = &t.note;
+    let a = ui.p.area();
+    let ink = Color::WHITE;
+    let accent = ui.c.accent.mix(ink, 0.22);
+    ui.p.fill(a, a.h / 2.0, Color::BLACK.alpha(0.94));
+    let icon = rect(17.0, a.cy() - 20.0, 40.0, 40.0);
+    ui.p.circle(icon.cx(), icon.cy(), 21.0, ink.alpha(0.10));
+    match Color::parse(&n.body) {
+        _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, icon.center(35.0, 35.0)),
+        Some(picked) => ui.p.fill(icon.center(32.0, 32.0), 16.0, picked),
+        None if n.app == smooth_core::APP => super::welcome::mark(ui, icon.center(27.0, 27.0)),
+        None => ui.p.icon(g::BELL, icon, 19.0, accent),
+    }
+    let line = |y, h| rect(70.0, y, (a.w - 126.0).max(1.0), h);
+    let body = n.body.replace(['\r', '\n'], " ");
+    let app = if n.app.is_empty() { tr("Notifications") } else { &n.app };
+    let title = if n.title.is_empty() { app } else { &n.title };
+    let three = title != app && !body.is_empty();
+    if three {
+        ui.text(app, line(9.0, 15.0), 11.0, 600, accent);
+    }
+    ui.text(
+        title,
+        line(
+            if three {
+                25.0
+            } else if body.is_empty() {
+                27.0
+            } else {
+                17.0
+            },
+            21.0,
+        ),
+        14.0,
+        600,
+        ink,
+    );
+    if !body.is_empty() {
+        ui.text(&body, line(if three { 46.0 } else { 39.0 }, 19.0), 13.0, 400, ink.alpha(0.77));
+    }
+    let button = rect(a.right() - 49.0, a.cy() - 16.0, 32.0, 32.0);
+    let left = t.until.saturating_duration_since(std::time::Instant::now()).as_secs_f32();
+    let fraction = (left / ui.st.cfg.alerts.seconds.max(1) as f32).clamp(0.0, 1.0);
+    ui.p.ring(button.cx(), button.cy(), 14.0, 1.8, fraction, accent, ink.alpha(0.18));
+    ui.p.icon(g::CLOSE, button, 11.0, ink.alpha(0.86));
+    ui.spot(button, tr("Dismiss"), 16.0, Act::NoteDismiss(n.id));
+}
+
 pub fn spaced(d: &str) -> String {
     let n = d.chars().count();
     if n < 5 || d.contains(['-', ' ']) {
